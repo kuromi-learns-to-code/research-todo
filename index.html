@@ -102,7 +102,7 @@ ul.list { list-style: none; margin: 0; padding: 0; }
 .calitem span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }   /* 칸을 넘으면 … (창 크기에 따라 글자 수 자동 조정) */
 .calitem.done span { color: var(--muted); text-decoration: line-through; }
 @media (max-width: 520px) { .calcell { min-height: 72px; padding: 3px 2px; } .calitem { font-size: 11px; } .calitem .emo { width: 11px; height: 11px; } }
-.tnote { font-size: 13px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tnote { font-size: 13px; color: var(--muted); margin-top: 2px; white-space: pre-wrap; word-break: break-word; }   /* 메모 줄바꿈 그대로 */
 .task[draggable="true"] { cursor: grab; }
 .task.dragging { opacity: .45; }
 nav.tabs button.dropok { outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--surface); color: var(--accent); }
@@ -126,7 +126,8 @@ nav.tabs button.dropok { outline: 2px dashed var(--accent); outline-offset: -2px
 .sres:first-child { border-top: 0; }
 .sres .h { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
 .sres .b, .sres .n { white-space: pre-wrap; word-break: break-word; }
-.sres .n { color: var(--muted); padding-left: 1.4em; }
+.sres .n { color: var(--muted); padding-left: 1.4em; display: flex; gap: 4px; align-items: flex-start; }
+.sres .n .emo, .rec .n .emo { flex: 0 0 auto; margin-top: .15em; }
 .sres.done .b { color: var(--muted); }
 mark { background: #ffe08a; color: #4a3329; border-radius: 3px; padding: 0 1px; }
 .stp { display: inline-block; font-size: 12px; color: var(--muted); margin-right: 8px; font-weight: 600; }
@@ -183,7 +184,7 @@ mark { background: #ffe08a; color: #4a3329; border-radius: 3px; padding: 0 1px; 
 .rec:first-child { border-top: 0; }
 .rec.editing { background: var(--accent-weak); border-radius: 8px; padding-left: 8px; }
 .rec .c, .rec .n { white-space: pre-wrap; word-break: break-word; }
-.rec .n { color: var(--muted); margin-top: 3px; padding-left: 1.4em; }
+.rec .n { color: var(--muted); margin-top: 3px; padding-left: 1.4em; display: flex; gap: 4px; align-items: flex-start; }
 .rec .addn { margin-top: 6px; }
 .nexts { display: grid; gap: 6px; }
 .nextrow { display: flex; gap: 6px; align-items: flex-start; }
@@ -343,7 +344,7 @@ dialog .acts .sp { flex: 1; }
           </div>
           <div class="lbl"><img class="emo" src="icons/emoji/1f536.svg" alt="🔶" draggable="false"> 기록</div>
           <textarea id="rContent" class="field" rows="3"></textarea>
-          <div class="lbl"><img class="emo" src="icons/emoji/1f538.svg" alt="🔸" draggable="false"> 추가 정보</div>
+          <div class="lbl"><img class="emo" src="icons/emoji/1f538.svg" alt="🔸" draggable="false"> 추가 정보 <span style="opacity:.75">· Enter는 줄바꿈, 새 항목은 [+ 추가]</span></div>
           <div id="rNexts" class="nexts"></div>
           <button type="button" id="rAddNext" class="btn ghost sm addnext">+ <img class="emo" src="icons/emoji/1f538.svg" alt="🔸" draggable="false"> 추가</button>
           <div class="acts">
@@ -492,7 +493,7 @@ dialog .acts .sp { flex: 1; }
 <script>
 /* ---------------- 연결 정보 ---------------- */
 // 이 앱이 필요로 하는 Apps Script(Code.gs) 버전. 더 낮으면 상단에 경고
-const NEED_SERVER = '2026-11-17.3';
+const NEED_SERVER = '2026-12-10';
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
@@ -520,6 +521,7 @@ const S = {
   tab: ['todo', 'backlog', 'rec', 'etc'].indexOf(store.get('rt.tab')) >= 0 ? store.get('rt.tab') : 'todo', filter: store.get('rt.filter') || '',
   recDate: '', editRec: null, editTask: null,
   loadedAt: 0,
+  blDoneOpen: store.get('rt.blDoneOpen') === '1',   // Backlog 완료 항목 (기본 접힘)
   doneOpen: store.get('rt.doneOpen2') === '1', doneLimit: 20,   // 완료됨 목록 (기본 접힘, 펼침 상태 기억, 20개씩 더 보기)
   pastOpen: store.get('rt.pastOpen2') === '1', pastLimit: 20,   // 지난 분석 기록 (기본 접힘)
   backToToday: false,
@@ -617,6 +619,19 @@ const isLate = (due) => !!due && (due < S.today || (due === S.today && pastCutof
 /** 지연 일수: 마감일 18시부터 1일째, 이후 매일 18시마다 하루씩 늘어남 (예: 11/17 마감 → 11/18 18시 전 1일째, 18시 후 2일째) */
 const lateDays = (due) => diffDays(due, S.today) + (pastCutoff() ? 1 : 0);
 const stateOf = (doneFlag, due) => doneFlag ? 'done' : (isLate(due) ? 'late' : 'open');
+/** 🔸 추가 정보 항목 목록 (서버 nextItems_와 같은 규칙: 한 줄에 한 항목, 항목 안 줄바꿈이 있으면 JSON 배열) */
+function nextList(v) {
+  let a = null;
+  if (Array.isArray(v)) a = v;
+  else {
+    const str = String(v || '');
+    if (str.charAt(0) === '[') { try { a = JSON.parse(str); } catch (e) { a = null; } }
+    if (!Array.isArray(a)) a = str.split('\n');
+  }
+  return a.map((x) => String(x == null ? '' : x).replace(/\r/g, '').replace(/[ \t]+$/gm, '').trim()).filter(Boolean);
+}
+const nextToStr = (items) => { const a = nextList(items); return a.some((x) => x.includes('\n')) ? JSON.stringify(a) : a.join('\n'); };
+const nextRows = (v, fmt) => nextList(v).map((x) => `<div class="n">${em('next')}<span>${fmt(x)}</span></div>`).join('');
 const tagHtml = (p) => (p ? `<span class="tag">${esc(p)}</span>` : '');
 
 function call(fn, ...args) {
@@ -734,7 +749,7 @@ function taskRow(t) {
       <div class="tbody" data-act="edit">
         <div class="ttitle">${tagHtml(t.project)}${esc(t.title)}</div>
         ${(t.status === 'open' && (t.due || t.remind || t.repeat)) || age > 0 ? `<div class="tmeta">${dueHtml(t)}${repHtml(t)}${remHtml(t)}${age > 0 ? `${mmdd(t.created)}부터 · ${age}일째` : ''}</div>` : ''}
-        ${note ? `<div class="tnote">${esc(note.split('\n')[0])}${note.indexOf('\n') >= 0 ? ' …' : ''}</div>` : ''}
+        ${note ? `<div class="tnote">${esc(note)}</div>` : ''}
         ${stepListHtml(t)}
       </div>
       <button type="button" class="star${t.star ? ' on' : ''}" data-act="star" aria-label="${t.star ? '중요 해제' : '중요 표시'}" title="${t.star ? '중요 해제' : '중요 표시'}">${t.star ? em('star') : STAR_OFF}</button>
@@ -748,7 +763,10 @@ function renderBacklog() {
   const done = items.filter((t) => t.status === 'done').sort((a, b) => b.done.localeCompare(a.done));
   $('#bCount').textContent = `${open.length}개 대기`;
   let html = open.length ? open.map(taskRow).join('') : '<li class="empty">Backlog가 비어 있습니다.</li>';
-  if (done.length) html += `<li class="divider">완료</li>` + done.slice(0, 20).map(taskRow).join('');
+  if (done.length) {   // 완료 항목은 접어 두고 필요할 때만 펼침
+    html += `<li><button type="button" class="fold" data-act="bldonefold">${S.blDoneOpen ? '▾' : '▸'} 완료 <span class="cnt">${done.length}</span></button></li>`;
+    if (S.blDoneOpen) html += done.slice(0, 20).map(taskRow).join('');
+  }
   $('#backlogList').innerHTML = html;
 }
 // 날짜별 묶음 머리글을 넣어 목록 HTML 생성
@@ -879,7 +897,7 @@ function renderRecords() {
 function recRow(r, withAdd) {
   return `<li class="rec${S.editRec === r.id ? ' editing' : ''}" data-id="${esc(r.id)}">
       ${r.content ? `<div class="c">${em('rec')} ${tagHtml(r.project)}${esc(r.content)}</div>` : ''}
-      ${r.next.split('\n').filter(Boolean).map((x) => `<div class="n">${em('next')} ${esc(x)}</div>`).join('')}
+      ${nextRows(r.next, esc)}
       ${withAdd ? `<button type="button" class="btn ghost sm addn" data-act="addnext">+ ${em('next')}</button>` : ''}
     </li>`;
 }
@@ -1079,7 +1097,13 @@ $('#taskList').addEventListener('click', (e) => {
   if (el && el.dataset.act === 'donemore') { S.doneLimit += 20; renderTasks(); return; }
   taskClick(e);
 });
-$('#backlogList').addEventListener('click', taskClick);
+$('#backlogList').addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (el && el.dataset.act === 'bldonefold') {
+    S.blDoneOpen = !S.blDoneOpen; store.set('rt.blDoneOpen', S.blDoneOpen ? '1' : '0'); renderBacklog(); return;
+  }
+  taskClick(e);
+});
 function taskClick(e) {
   const el = e.target.closest('[data-act]');
   const li = e.target.closest('li[data-id]');
@@ -1351,12 +1375,12 @@ function saveRecord(r, patch) {
 }
 
 /* ---------------- 분석 기록 ---------------- */
-// 🔸 입력칸: 항목마다 한 칸, Enter = 다음 🔸 추가
+// 🔸 입력칸: 항목마다 한 칸. Enter = 칸 안에서 줄바꿈, [+ 🔸 추가] 또는 Ctrl/⌘+Enter = 다음 🔸
 function growNext(ta) { ta.style.height = 'auto'; if (ta.scrollHeight) ta.style.height = ta.scrollHeight + 2 + 'px'; }
 function addNextItem(value, focus, after) {
   const row = document.createElement('div');
   row.className = 'nextrow';
-  row.innerHTML = '<span class="mk">' + em('next') + '</span><textarea class="field" rows="1" enterkeyhint="next"></textarea><button type="button" class="rm" aria-label="이 항목 삭제">✕</button>';
+  row.innerHTML = '<span class="mk">' + em('next') + '</span><textarea class="field" rows="1"></textarea><button type="button" class="rm" aria-label="이 항목 삭제">✕</button>';
   const ta = row.querySelector('textarea');
   ta.value = value || '';
   if (after) after.after(row); else $('#rNexts').appendChild(row);
@@ -1365,19 +1389,18 @@ function addNextItem(value, focus, after) {
   return ta;
 }
 function getNexts() {
-  return [...document.querySelectorAll('#rNexts textarea')]
-    .map((t) => t.value.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+  return nextToStr([...document.querySelectorAll('#rNexts textarea')].map((t) => t.value));
 }
 function setNexts(text) {
   $('#rNexts').innerHTML = '';
-  const items = String(text || '').split('\n').filter(Boolean);
+  const items = nextList(text);
   (items.length ? items : ['']).forEach((x) => addNextItem(x));
 }
 $('#rAddNext').addEventListener('click', () => addNextItem('', true));
 $('#rNexts').addEventListener('input', (e) => { if (e.target.tagName === 'TEXTAREA') growNext(e.target); });
 $('#rNexts').addEventListener('keydown', (e) => {
-  if (e.target.tagName !== 'TEXTAREA' || e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
-  e.preventDefault();
+  if (e.target.tagName !== 'TEXTAREA' || e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();   // 일반 Enter는 줄바꿈, Ctrl/⌘+Enter만 다음 🔸 추가
   addNextItem('', true, e.target.closest('.nextrow'));
 });
 $('#rNexts').addEventListener('click', (e) => {
@@ -1542,7 +1565,7 @@ function renderSearch() {
     if (t.status !== 'deleted' && hit(`${t.project} ${t.title} ${t.note || ''} ${stepsOf(t).map((x) => x.t).join(' ')}`)) items.push({ kind: 'task', date: t.done || t.created, o: t });
   });
   if (qKind !== 'task') S.records.forEach((r) => {
-    if (hit(`${r.project} ${r.content} ${r.next}`)) items.push({ kind: 'rec', date: r.date, o: r });
+    if (hit(`${r.project} ${r.content} ${nextList(r.next).join(' ')}`)) items.push({ kind: 'rec', date: r.date, o: r });
   });
   items.sort((a, b) => b.date.localeCompare(a.date));
   $('#qInfo').textContent = items.length > SEARCH_MAX ? `${items.length}개 중 최근 ${SEARCH_MAX}개` : `${items.length}개`;
@@ -1558,7 +1581,7 @@ function renderSearch() {
     return `<li class="sres" data-k="rec" data-id="${esc(o.id)}">
       <div class="h">분석 기록 · ${koDate(o.date)}</div>
       ${o.content ? `<div class="b">${em('rec')} ${tag}${hl(o.content, tokens)}</div>` : ''}
-      ${o.next.split('\n').filter(Boolean).map((x) => `<div class="n">${em('next')} ${hl(x, tokens)}</div>`).join('')}</li>`;
+      ${nextRows(o.next, (x) => hl(x, tokens))}</li>`;
   }).join('') : '<li class="empty">검색 결과가 없습니다.</li>';
 }
 let qTimer;

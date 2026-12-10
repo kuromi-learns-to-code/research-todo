@@ -14,7 +14,7 @@
 
 const TZ = 'Asia/Seoul';
 // 앱(index.html)이 이 값을 확인해서 Apps Script가 오래된 버전이면 경고를 띄운다. 기능을 바꿀 때마다 올릴 것.
-const SERVER_VERSION = '2026-11-17.3';
+const SERVER_VERSION = '2026-12-10';
 const DEADLINE_HOUR = 18;   // 마감 시각: 마감일 18:00 (그때까지 완료 안 하면 💤)
 const STAR = '⭐';   // 중요 표시 (메모에는 할일 끝에 붙음)
 const H_TODO = '𝑹𝒆𝒔𝒆𝒂𝒓𝒄𝒉 𝑻𝒐-𝒅𝒐';
@@ -242,7 +242,7 @@ function apiSaveRecord(key, input) {
     if (input.date != null && DATE_RE.test(input.date)) r.date = input.date;
     if (input.project != null) r.project = clean_(input.project);
     if (input.content != null) r.content = cleanMulti_(input.content);
-    if (input.next != null) r.next = nextItems_(input.next).join('\n');
+    if (input.next != null) r.next = nextToStr_(input.next);
     if (input.nextDone != null) r.nextDone = String(input.nextDone);
     if (input.deleted != null) r.deleted = input.deleted ? '1' : '';
     if (!r.content && !r.next) throw new Error('기록 내용이 비어 있습니다.');
@@ -353,7 +353,7 @@ function buildNotes_(date, withHeader) {
       : (isLateOn_(t.due, date) ? MARK.overdue : MARK.open);
     const lines = [mark + ' ' + label_(t.project, t.title) + (t.star ? ' ' + STAR : '')];
     // 할일 메모: 할일 바로 아래 들여쓴 🔸 줄 (여러 줄이면 줄마다)
-    nextItems_(t.note).forEach(function (x) { lines.push(STEP_INDENT + MARK.next + ' ' + x); });
+    noteLines_(t.note).forEach(function (x) { lines.push(STEP_INDENT + MARK.next + ' ' + x); });
     stepsOf_(t.steps).forEach(function (x) {
       const sm = x.d ? MARK.done : (isLateOn_(x.due, date) ? MARK.overdue : MARK.open);
       lines.push(STEP_INDENT + sm + ' ' + x.t + stepDueLabel_(x.due));
@@ -365,7 +365,10 @@ function buildNotes_(date, withHeader) {
   read_('Records').forEach(function (r) {
     if (r.deleted === '1' || r.date !== date) return;
     if (r.content) recs.push(MARK.rec + ' ' + label_(r.project, r.content));
-    nextItems_(r.next).forEach(function (x) { recs.push(STEP_INDENT + MARK.next + ' ' + x); });   // 🔸는 기록 아래 들여쓰기
+    // 🔸는 기록 아래 들여쓰기. 한 항목 안의 줄바꿈은 그 아래 한 단계 더 들여쓴 줄로
+    nextItems_(r.next).forEach(function (x) {
+      x.split('\n').forEach(function (ln, i) { recs.push(STEP_INDENT + (i ? STEP_INDENT : MARK.next + ' ') + ln); });
+    });
   });
 
   const blocks = [];
@@ -432,8 +435,9 @@ function parseNote_(text, defaultDate) {
       const dm = n.match(/^(\d{4})\s*[.\-\/년]\s*(\d{1,2})\s*[.\-\/월]\s*(\d{1,2})/);
       if (dm) { date = dm[1] + '-' + pad2_(dm[2]) + '-' + pad2_(dm[3]); last = null; lastField = ''; return; }
       if (/^research\s*to-?do/i.test(n) || /^analysis\s*records?/i.test(n)) { last = null; lastField = ''; return; }
-      // ▷ 다음 줄은 기록에 줄바꿈으로, ✍🏻 다음 줄은 같은 ✍🏻 항목에 이어 붙인다
-      if (last && lastField) last[lastField] += (lastField === 'next' ? ' ' : '\n') + line;
+      // 🔶 다음 줄은 기록에, 🔸 다음 줄은 같은 🔸 항목에 줄바꿈으로 이어 붙인다
+      if (last && lastField === 'next') last._items[last._items.length - 1] += '\n' + line;
+      else if (last && lastField) last[lastField] += '\n' + line;
       return;
     }
 
@@ -447,20 +451,23 @@ function parseNote_(text, defaultDate) {
       last = null; lastField = '';
     } else if (kind === 'rec') {
       const s = splitProj_(body);
-      last = { project: s.project, content: s.text, next: '' };
+      last = { project: s.project, content: s.text, next: '', _items: [] };
       day.records.push(last);
       lastField = 'content';
     } else if (kind === 'next') {
       if (last && day.records.indexOf(last) >= 0) {
-        last.next = last.next ? last.next + '\n' + body : body;
+        last._items.push(body);
       } else {
-        last = { project: '', content: '', next: body };
+        last = { project: '', content: '', next: '', _items: [body] };
         day.records.push(last);
       }
       lastField = 'next';
     }
   });
 
+  days.forEach(function (d) {
+    d.records.forEach(function (r) { r.next = nextToStr_(r._items || []); delete r._items; });
+  });
   return days.filter(function (d) {
     d.tasks = d.tasks.filter(function (t) { return t.title; });
     return d.tasks.length || d.records.length;
@@ -591,7 +598,27 @@ function safeId_(id) { const s = String(id || '').replace(/[^A-Za-z0-9_-]/g, '')
 function clean_(s) { return String(s).replace(/\s+/g, ' ').trim(); }
 function cleanMulti_(s) { return String(s).replace(/\r/g, '').replace(/[ \t]+$/gm, '').trim(); }
 /** ✍🏻 항목들: next 칸에 한 줄에 하나씩 저장 */
-function nextItems_(s) { return String(s || '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean); }
+/**
+ * 🔸 추가 정보 항목 목록. 저장 형식:
+ *   - 예전/기본: 한 줄에 한 항목 ("a\nb")
+ *   - 항목 안에 줄바꿈이 있으면 JSON 배열 ('["a","b\\nc"]')
+ */
+function nextItems_(s) {
+  let a = null;
+  if (Array.isArray(s)) a = s;
+  else {
+    const str = String(s || '');
+    if (str.charAt(0) === '[') { try { a = JSON.parse(str); } catch (e) { a = null; } }
+    if (!Array.isArray(a)) a = str.split('\n');
+  }
+  return a.map(function (x) { return cleanMulti_(x == null ? '' : x); }).filter(Boolean);
+}
+function nextToStr_(v) {
+  const a = nextItems_(v);
+  return a.some(function (x) { return x.indexOf('\n') >= 0; }) ? JSON.stringify(a) : a.join('\n');
+}
+/** 할일 메모 줄 (메모에는 줄마다 🔸) */
+function noteLines_(s) { return String(s || '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean); }
 function label_(project, text) { return project ? '[' + project + '] ' + text : text; }
 function strip_(o) { const c = {}; Object.keys(o).forEach(function (k) { if (k !== '_row') c[k] = o[k]; }); return c; }
 function pad2_(n) { return ('0' + n).slice(-2); }
